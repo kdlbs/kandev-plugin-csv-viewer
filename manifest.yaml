@@ -1,0 +1,24 @@
+id: kandev-plugin-csv-viewer
+api_version: 2
+version: "0.1.0"
+display_name: CSV viewer
+description: Preview comma-separated values as a paginated table.
+author: zeval
+categories: [tools]
+min_kandev_version: "0.103.0"
+runtime:
+  type: binary
+  executables:
+    linux-amd64: server/plugin-linux-amd64
+    linux-arm64: server/plugin-linux-arm64
+    darwin-amd64: server/plugin-darwin-amd64
+    darwin-arm64: server/plugin-darwin-arm64
+    windows-amd64: server/plugin-windows-amd64.exe
+capabilities: {}
+ui:
+  bundle: /ui/bundle.js
+  styles: [/ui/viewer.css]
+  file_viewers:
+    - id: csv
+      title: CSV viewer
+      extensions: [csv]
