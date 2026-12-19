@@ -1,0 +1,123 @@
+.kandev-csv {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  container-type: inline-size;
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 0.875rem;
+}
+
+.kandev-csv-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+  min-height: 28px;
+}
+
+.kandev-csv-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid var(--border);
+}
+
+.kandev-csv-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.kandev-csv table {
+  width: 100%;
+  border-spacing: 0;
+}
+
+.kandev-csv th,
+.kandev-csv td {
+  min-width: 7rem;
+  max-width: 18rem;
+  padding: 0.375rem 0.625rem;
+  border-block-end: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.kandev-csv th {
+  position: sticky;
+  inset-block-start: 0;
+  background: var(--muted);
+}
+
+.kandev-csv-status {
+  margin: 0;
+  padding: 0.75rem;
+}
+
+.kandev-csv-pages,
+.kandev-csv-jump,
+.kandev-csv-step,
+.kandev-csv-jump label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.kandev-csv-pages {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.75rem;
+}
+
+.kandev-csv-range {
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.kandev-csv-jump input {
+  width: 5rem;
+  height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+
+@container (max-width: 419px) {
+  .kandev-csv-range {
+    flex-basis: 100%;
+  }
+
+  .kandev-csv-step {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .kandev-csv-heading,
+  .kandev-csv-pages button,
+  .kandev-csv-jump input {
+    min-height: 44px;
+  }
+
+  .kandev-csv-pages button {
+    min-width: 44px;
+  }
+}
+
+@media (pointer: coarse) {
+  .kandev-csv-heading,
+  .kandev-csv-pages button,
+  .kandev-csv-jump input {
+    min-height: 44px;
+  }
+
+  .kandev-csv-pages button {
+    min-width: 44px;
+  }
+}

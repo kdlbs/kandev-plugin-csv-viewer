@@ -1,0 +1,16 @@
+{
+  "name": "kandev-plugin-csv-viewer",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:package-smoke": "node scripts/test-host.mjs"
+  },
+  "devDependencies": {
+    "@kdlbs/plugin-sdk": "0.4.0",
+    "esbuild": "0.28.2"
+  }
+}
