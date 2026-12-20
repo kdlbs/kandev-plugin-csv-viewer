@@ -11,7 +11,7 @@ test("superseded pages and disposed workers cannot publish results", async () =>
   const rendered = [];
   const preview = startPreview({
     sizeBytes: 16,
-    readBytes: async () => new ArrayBuffer(16),
+    readRange: async () => new ArrayBuffer(16),
     createWorker: () => worker,
     onPage: (page) => rendered.push(page),
     onError: (error) => assert.fail(error),
@@ -33,22 +33,27 @@ test("superseded pages and disposed workers cannot publish results", async () =>
   assert.equal(rendered.length, 2);
 });
 
-test("disposal aborts a pending read and skips worker creation", async () => {
+test("disposal aborts a pending range and ignores a late completion", async () => {
+  const sent = [];
+  const worker = { postMessage: (request) => sent.push(request), terminate() {} };
   let signal;
   let finishRead;
   const preview = startPreview({
     sizeBytes: 16,
-    readBytes: (value) => {
+    readRange: (offset,length,value) => {
+      assert.deepEqual([offset,length],[3,4]);
       signal = value;
       return new Promise((resolve) => { finishRead = resolve; });
     },
-    createWorker: () => assert.fail("disposed read created a worker"),
+    createWorker: () => worker,
     onPage: () => assert.fail(),
     onError: () => assert.fail(),
   });
   await new Promise(setImmediate);
+  worker.onmessage({data:{id:sent[0].id,range:{offset:3,length:4}}});
   preview.close();
   assert.equal(signal.aborted, true);
-  finishRead(new ArrayBuffer(16));
+  finishRead(new ArrayBuffer(4));
   await new Promise(setImmediate);
+  assert.equal(sent.length,1);
 });
