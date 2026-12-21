@@ -1,28 +1,15 @@
 export const PAGE_SIZE = 25;
-export const MAX_BYTES = 64 * 1024 * 1024;
+export const MAX_BYTES = 1024 ** 3;
 const MAX_RECORD_BYTES = 64 * 1024;
 const MAX_COLUMNS = 100;
-const INDEX_CHUNK = 4096;
+const WINDOW = 64 * 1024;
 const QUOTE = 34;
 const COMMA = 44;
 const CR = 13;
 const LF = 10;
 
-function validateEncoding(bytes) {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  const chunkSize = 64 * 1024;
-  try {
-    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-      decoder.decode(bytes.subarray(offset, offset + chunkSize), { stream: true });
-    }
-    decoder.decode();
-  } catch {
-    throw new Error("invalidEncoding");
-  }
-}
-
 // Returns the byte after a record. Only page extraction asks for field values.
-function scanRecord(bytes, start, record, field) {
+function scanRecord(bytes, start, final, record, field) {
   let fieldStart = start;
   let columns = 1;
   let quoted = false;
@@ -54,6 +41,7 @@ function scanRecord(bytes, start, record, field) {
     }
   }
   if (offset - start > MAX_RECORD_BYTES) throw new Error("recordLimit");
+  if (!final && (offset === bytes.length || (bytes[offset] === CR && offset + 1 === bytes.length))) return null;
   if (quoted && !closed) throw new Error("invalidCsv");
   if (bytes[offset] === CR && bytes[offset + 1] !== LF) throw new Error("invalidCsv");
   field?.(fieldStart, offset, quoted);
@@ -62,54 +50,106 @@ function scanRecord(bytes, start, record, field) {
   return offset + (bytes[offset] === CR ? 2 : 1);
 }
 
-export function indexCsv(buffer) {
-  if (buffer.byteLength > MAX_BYTES) throw new Error("sizeLimit");
-  const bytes = new Uint8Array(buffer);
-  validateEncoding(bytes);
-  const start = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
-  const index = [];
-  let recordCount = 0;
+function decode(bytes, decoder) {
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    throw new Error("invalidEncoding");
+  }
+}
+
+export function openCsv(size, readRange) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_BYTES) throw new Error("sizeLimit");
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const index = new Uint32Array(2 * (1 + Math.floor(size / WINDOW)));
+  let entries = 1;
+  let frontier = { record: 0, offset: 0 };
+  let windowStart = 0;
+  let bytes = new Uint8Array();
+  let headers = [];
   let columnCount = 0;
-  const countColumns = (count) => { columnCount = Math.max(columnCount, count); };
-  for (let offset = start; offset < bytes.length; recordCount++) {
-    if (recordCount % PAGE_SIZE === 0) {
-      const entry = recordCount / PAGE_SIZE;
-      if (entry % INDEX_CHUNK === 0) index.push(new Uint32Array(INDEX_CHUNK));
-      index.at(-1)[entry % INDEX_CHUNK] = offset;
-    }
-    offset = scanRecord(bytes, offset, countColumns);
+  let recordCount;
+
+  // Keep the unfinished record, including a possible CR or half of an escaped quote.
+  async function refill(offset, chunk) {
+    const end = windowStart + bytes.length;
+    const tail = offset >= windowStart && offset < end ? bytes.subarray(offset - windowStart) : new Uint8Array();
+    if (tail.length > MAX_RECORD_BYTES + 1) throw new Error("recordLimit");
+    const start = offset + tail.length;
+    const length = Math.min(chunk, size - start);
+    const part = new Uint8Array(await readRange(start, length));
+    if (part.length !== length) throw new Error("failed");
+    if (tail.length) {
+      bytes = new Uint8Array(tail.length + part.length);
+      bytes.set(tail);
+      bytes.set(part, tail.length);
+    } else bytes = part;
+    windowStart = offset;
   }
 
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
-  function readRow(offset, row) {
-    return scanRecord(bytes, offset, undefined, (from, to, quoted) => {
-      const value = decoder.decode(bytes.subarray(quoted ? from + 1 : from, quoted ? to - 1 : to));
+  function checkpoint(target) {
+    if (frontier.record <= target) return frontier;
+    let i = entries - 1;
+    while (i > 0 && index[i * 2] > target) i--;
+    return { record: index[i * 2], offset: index[i * 2 + 1] };
+  }
+
+  function advance(record, offset) {
+    if (record <= frontier.record) return;
+    frontier.record = record;
+    frontier.offset = offset;
+    if (offset - index[entries * 2 - 1] >= WINDOW) {
+      index[entries * 2] = record;
+      index[entries * 2 + 1] = offset;
+      entries++;
+    }
+  }
+
+  function countColumns(count) {
+    columnCount = Math.max(columnCount, count);
+  }
+
+  function parse(start, row) {
+    const field = row && ((from, to, quoted) => {
+      const value = decode(bytes.subarray(quoted ? from + 1 : from, quoted ? to - 1 : to), decoder);
       row.push(quoted ? value.replaceAll('""', '"') : value);
     });
+    const next = scanRecord(bytes, start, windowStart + bytes.length === size, countColumns, field);
+    if (!row && next !== null) decode(bytes.subarray(start, next), decoder);
+    return next;
   }
 
-  const firstRow = [];
-  if (recordCount) readRow(start, firstRow);
-  function readPage(page, hasHeader) {
-    const total = Math.max(0, recordCount - Number(hasHeader));
-    const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    if (!Number.isInteger(page) || page < 1 || page > pageCount) throw new Error("invalidPage");
-
-    const rows = [];
-    const first = (page - 1) * PAGE_SIZE;
-    const end = Math.min(first + PAGE_SIZE, total);
-    if (first < end) {
-      const entry = page - 1;
-      let offset = index[Math.floor(entry / INDEX_CHUNK)][entry % INDEX_CHUNK];
-      if (hasHeader) offset = scanRecord(bytes, offset);
-      for (let rowNumber = first; rowNumber < end; rowNumber++) {
-        const row = [];
-        offset = readRow(offset, row);
-        rows.push(row);
-      }
+  async function readPage(page, hasHeader) {
+    if (!Number.isSafeInteger(page) || page < 1 || page > Math.max(1, Math.ceil(size / PAGE_SIZE))) {
+      return { invalidPage: true };
     }
-    return { rows, headers: hasHeader ? firstRow : [], columnCount, total, pageCount, first, end };
+    const first = (page - 1) * PAGE_SIZE;
+    const target = first + Number(hasHeader);
+    let { record, offset } = checkpoint(target);
+    const rows = [];
+    while (offset < size && record < target + PAGE_SIZE) {
+      const chunk = target - record > PAGE_SIZE ? 4 * WINDOW : WINDOW;
+      if (offset < windowStart || offset >= windowStart + bytes.length) await refill(offset, chunk);
+      if (offset === 0 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+        offset = 3;
+        if (offset === size) break;
+      }
+      const row = record === 0 || record >= target ? [] : undefined;
+      const next = parse(offset - windowStart, row);
+      if (next === null) {
+        await refill(offset, chunk);
+        continue;
+      }
+      if (record === 0) headers = row;
+      if (record >= target) rows.push(row);
+      offset = windowStart + next;
+      advance(++record, offset);
+    }
+    if (offset === size) recordCount = record;
+    const total = recordCount === undefined ? undefined : Math.max(0, recordCount - Number(hasHeader));
+    const pageCount = total === undefined ? undefined : Math.max(1, Math.ceil(total / PAGE_SIZE));
+    if (page > pageCount) return { invalidPage: true, total, pageCount };
+    return { rows, headers: hasHeader ? headers : [], columnCount, total, pageCount, first, end: first + rows.length };
   }
-
-  return { columnCount, recordCount, indexBytes: index.length * INDEX_CHUNK * 4, readPage };
+  return { readPage, indexBytes: index.byteLength };
 }

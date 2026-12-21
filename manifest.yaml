@@ -22,3 +22,4 @@ ui:
     - id: csv
       title: CSV viewer
       extensions: [csv]
+      read_mode: range

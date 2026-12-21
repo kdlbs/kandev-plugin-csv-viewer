@@ -51,8 +51,8 @@ vet:
 	go vet ./server/...
 
 release-ready: sdk-check
-	@grep -q 'registerFileViewer' node_modules/@kdlbs/plugin-sdk/src/index.ts || { echo "A published frontend SDK with file viewer support is required"; exit 1; }
-	@! grep -q '^min_kandev_version: "0.103.0"' manifest.yaml || { echo "Set the tested release floor for the large-file fallback"; exit 1; }
+	@grep -q 'RangeFileViewerProps' node_modules/@kdlbs/plugin-sdk/src/index.ts || { echo "A published frontend SDK with range viewer support is required"; exit 1; }
+	@! grep -q '^min_kandev_version: "0.103.0"' manifest.yaml || { echo "Set the tested release floor for range reads"; exit 1; }
 
 ## Cross-compile server/plugin-<goos>-<goarch>[.exe] for every platform in
 ## manifest.yaml's runtime.executables, stage manifest.yaml + ui/ alongside

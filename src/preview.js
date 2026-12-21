@@ -1,11 +1,13 @@
 import { MAX_BYTES } from "./csv.js";
 
-export function startPreview({ sizeBytes, readBytes, createWorker, onPage, onError }) {
+export function startPreview({ sizeBytes, readRange, createWorker, onPage, onError }) {
   const controller = new AbortController();
   const { signal } = controller;
   let worker;
   let requestId = 0;
   let timer;
+  let busy = false;
+  let queued;
 
   function close() {
     controller.abort();
@@ -20,34 +22,54 @@ export function startPreview({ sizeBytes, readBytes, createWorker, onPage, onErr
     onError(key);
   }
 
-  function request(page, hasHeader, buffer) {
-    if (!worker) return;
-    clearTimeout(timer);
+  function send(message, transfer = []) {
     timer = setTimeout(() => fail("timeout"), 10000);
     try {
-      worker.postMessage({ id: ++requestId, page, hasHeader, buffer }, buffer ? [buffer] : []);
+      worker.postMessage(message, transfer);
     } catch {
       fail("failed");
     }
   }
 
-  // Defer reading until after React has had a chance to dispose a temporary mount.
-  Promise.resolve().then(async () => {
+  function request(page, hasHeader) {
+    if (!worker) return;
+    if (busy) {
+      queued = { page, hasHeader };
+      return;
+    }
+    busy = true;
+    send({ id: ++requestId, page, hasHeader, sizeBytes });
+  }
+
+  async function receive({ data: { id, range, data, error } }) {
+    if (signal.aborted || !busy || id !== requestId) return;
+    clearTimeout(timer);
+    if (range) {
+      try {
+        const buffer = await readRange(range.offset, range.length, signal);
+        if (!signal.aborted && requestId === id) send({ id, buffer }, [buffer]);
+      } catch {
+        fail("failed");
+      }
+      return;
+    }
+    busy = false;
+    if (error) return fail(error);
+    if (queued) {
+      const next = queued;
+      queued = undefined;
+      request(next.page, next.hasHeader);
+    } else onPage(data);
+  }
+
+  Promise.resolve().then(() => {
     if (signal.aborted) return;
     if (sizeBytes > MAX_BYTES) return fail("sizeLimit");
-    const buffer = await readBytes(signal);
-    if (signal.aborted) return;
-    if (buffer.byteLength > MAX_BYTES) return fail("sizeLimit");
     worker = createWorker();
-    worker.onmessage = ({ data: { id, data, error } }) => {
-      if (signal.aborted || id !== requestId) return;
-      clearTimeout(timer);
-      if (error) fail(error);
-      else onPage(data);
-    };
+    worker.onmessage = receive;
     worker.onerror = () => fail("failed");
     worker.onmessageerror = () => fail("failed");
-    request(1, true, buffer);
+    request(1, true);
   }).catch(() => fail("failed"));
 
   return { page: request, close };
